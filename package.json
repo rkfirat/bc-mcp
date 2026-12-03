@@ -1,21 +1,28 @@
 {
   "name": "bc-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only MCP server for Microsoft Dynamics 365 Business Central: customers, open orders, item availability.",
   "type": "module",
-  "bin": { "bc-mcp": "dist/index.js" },
+  "bin": {
+    "bc-mcp": "dist/index.js"
+  },
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "tsc && node --test dist/test/"
   },
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
+    "jose": "^6.2.19",
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
   }

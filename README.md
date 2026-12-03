@@ -31,7 +31,39 @@ Tools are shaped around what a sales or support person asks, not one per endpoin
 npm install && npm run build
 ```
 
-Environment:
+Two ways to run it:
+
+| Mode | Command | For |
+|---|---|---|
+| **stdio** (default) | `node dist/index.js` | Claude Desktop, Cursor, local use |
+| **Remote** | `node dist/index.js --http` | Shared server for a team, ChatGPT/Claude connectors |
+
+### Remote mode: Streamable HTTP + OAuth
+
+The server is an OAuth 2.1 **resource server**. It does not issue tokens; it trusts your identity provider (Keycloak, Microsoft Entra ID, Auth0, ...) and verifies every access token against the provider's JWKS:
+
+- signature, issuer, expiry and **audience** (a token minted for another app is refused)
+- required scope `bc.read` (missing scope: 403)
+- serves RFC 9728 metadata at `/.well-known/oauth-protected-resource/mcp`, and a 401 carries `WWW-Authenticate: ... resource_metadata=...`, so MCP clients can discover where to log in
+- each MCP session is **bound to the user** (`sub`) who opened it; another user presenting that session id gets 403
+
+| Variable | Example |
+|---|---|
+| `OIDC_ISSUER` | `https://login.example.com/realms/acme` |
+| `MCP_PUBLIC_URL` | `https://bc-mcp.example.com/mcp` (also the expected `aud`) |
+| `OIDC_AUDIENCE` | optional override of the expected audience |
+| `MCP_SCOPE` | default `bc.read` |
+| `PORT` | default `3333` |
+
+A ready Keycloak realm for local testing is in `demo/keycloak/` (users `alice`/`bob`, scope `bc.read`):
+
+```bash
+podman run -d -p 18080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+  -v "$PWD/demo/keycloak:/opt/keycloak/data/import" quay.io/keycloak/keycloak:26.0 start-dev --import-realm
+OIDC_ISSUER=http://localhost:18080/realms/bc-demo node dist/index.js --http
+```
+
+### Business Central connection
 
 | Variable | Example |
 |---|---|
@@ -60,11 +92,13 @@ The API pages and permission set it reads are in the companion AL extension (`03
 
 ## Tests
 
-End to end, no mocks: a real MCP client starts the server over stdio and calls it against a real Business Central 28 container.
+End to end, no mocks: a real MCP client calls the server (over stdio and over HTTP), a real Keycloak issues the tokens, and the server queries a real Business Central 28 container.
 
 ```bash
-BC_BASE_URL=… BC_USER=… BC_PASSWORD=… BC_TENANT=default npm test
+BC_BASE_URL=… BC_USER=… BC_PASSWORD=… BC_TENANT=default OIDC_ISSUER=http://localhost:18080/realms/bc-demo npm test
 ```
+
+**15/15 pass.**
 
 | Test | Result |
 |---|---|
@@ -75,6 +109,17 @@ BC_BASE_URL=… BC_USER=… BC_PASSWORD=… BC_TENANT=default npm test
 | can-we-ship answers both ways | pass |
 | quote in model input cannot widen the filter | pass |
 | unknown customer is a clear error | pass |
-| wrong password returns a 401 hint | pass |
+| wrong BC password returns a 401 hint | pass |
+| HTTP: no token returns 401 pointing to OAuth metadata | pass |
+| HTTP: protected resource metadata names issuer and scope | pass |
+| HTTP: token for another audience is rejected | pass |
+| HTTP: forged signature is rejected | pass |
+| HTTP: right audience but missing `bc.read` scope gets 403 | pass |
+| HTTP: valid token, client lists tools and reads BC | pass |
+| HTTP: another user cannot reuse someone's session id | pass |
 
-Control run: with filter escaping removed, the injection test fails; restored, it passes.
+Control runs (the guard removed, the test must fail):
+- filter escaping removed: the injection test fails; restored, it passes
+- session-to-user binding removed: the session-reuse test fails; restored, it passes
+
+Found while testing: Keycloak 26 does not put `sub` in access tokens unless the `basic` scope or a sub mapper is present. Without `sub` a session cannot be bound to a user, so the server now **refuses tokens without a subject** instead of silently sharing sessions.
